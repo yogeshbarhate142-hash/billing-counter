@@ -25,7 +25,7 @@ class Api {
     if (r.statusCode >= 400) throw Exception(body['error'] ?? 'Request failed');
     return body;
   }
-  static Future<void> login(String email, String password) async {
+  static Future<dynamic> post(String path, Map<String, dynamic> payload) async {\n    final r = await http.post(Uri.parse(apiBase + path), headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (token ?? '')}, body: jsonEncode(payload)).timeout(const Duration(seconds: 20));\n    final body = jsonDecode(r.body);\n    if (r.statusCode >= 400) throw Exception(body['error'] ?? 'Request failed');\n    return body;\n  }\n  static Future<void> login(String email, String password) async {
     final r = await http.post(Uri.parse(apiBase + '/login'), headers: {'Content-Type': 'application/json'}, body: jsonEncode({'email': email, 'password': password})).timeout(const Duration(seconds: 25));
     final body = jsonDecode(r.body);
     if (r.statusCode >= 400) throw Exception(body['error'] ?? 'Login failed');
@@ -118,7 +118,7 @@ class _HomePageState extends State<HomePage> {
     final pages = [const DashboardPage(), const RecordsPage(title: 'Products', endpoint: '/products'), const RecordsPage(title: 'Customers', endpoint: '/customers'), const RecordsPage(title: 'Invoices', endpoint: '/invoices')];
     return Scaffold(appBar: AppBar(title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('MobiCounter', style: TextStyle(fontWeight: FontWeight.bold)), Text(business, style: const TextStyle(fontSize: 12, color: Colors.black54))]), actions: [IconButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BarcodeScannerPage())), icon: const Icon(Icons.qr_code_scanner_rounded), tooltip: 'Scan barcode'), IconButton(onPressed: () async { await Api.logout(); if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const LoginPage()), (_) => false); }, icon: const Icon(Icons.logout))]),
       body: IndexedStack(index: index, children: pages),
-      floatingActionButton: index == 1 ? FloatingActionButton.extended(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BarcodeScannerPage())), icon: const Icon(Icons.qr_code_scanner), label: const Text('Scan item')) : null,\n      bottomNavigationBar: NavigationBar(selectedIndex: index, onDestinationSelected: (v) => setState(() => index = v), destinations: const [
+      floatingActionButton: index == 1 ? FloatingActionButton.extended(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ProductFormPage())), icon: const Icon(Icons.add), label: const Text('Add product')) : null,\n      bottomNavigationBar: NavigationBar(selectedIndex: index, onDestinationSelected: (v) => setState(() => index = v), destinations: const [
         NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: 'Home'),
         NavigationDestination(icon: Icon(Icons.inventory_2_outlined), label: 'Products'),
         NavigationDestination(icon: Icon(Icons.people_outline), label: 'Customers'),
@@ -170,6 +170,51 @@ class _RecordsPageState extends State<RecordsPage> {
   }));
 }
 
+
+
+class ProductFormPage extends StatefulWidget {
+  const ProductFormPage({super.key});
+  @override State<ProductFormPage> createState() => _ProductFormPageState();
+}
+class _ProductFormPageState extends State<ProductFormPage> {
+  final name = TextEditingController(), price = TextEditingController(), stock = TextEditingController(text: '0'), barcode = TextEditingController();
+  bool saving = false;
+  @override void dispose() { name.dispose(); price.dispose(); stock.dispose(); barcode.dispose(); super.dispose(); }
+  Future<void> scan() async {
+    final code = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const BarcodeScannerPage()));
+    if (code != null && mounted) setState(() => barcode.text = code);
+  }
+  Future<void> save() async {
+    if (name.text.trim().isEmpty || double.tryParse(price.text) == null || int.tryParse(stock.text) == null) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter product name, valid price and stock.'))); return;
+    }
+    setState(() => saving = true);
+    try {
+      await Api.post('/products', {'name': name.text.trim(), 'price': double.parse(price.text), 'stock': int.parse(stock.text), 'barcode': barcode.text.trim(), 'unit': 'pcs'});
+      if (mounted) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Product saved.'))); Navigator.pop(context, true); }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    } finally { if (mounted) setState(() => saving = false); }
+  }
+  @override Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Add inventory item')),
+    body: ListView(padding: const EdgeInsets.all(18), children: [
+      TextField(controller: name, textCapitalization: TextCapitalization.sentences, decoration: const InputDecoration(labelText: 'Product name', border: OutlineInputBorder(), prefixIcon: Icon(Icons.inventory_2_outlined))),
+      const SizedBox(height: 12),
+      Row(children: [
+        Expanded(child: TextField(controller: price, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Selling price (₹)', border: OutlineInputBorder()))),
+        const SizedBox(width: 10),
+        Expanded(child: TextField(controller: stock, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Opening stock', border: OutlineInputBorder()))),
+      ]),
+      const SizedBox(height: 12),
+      TextField(controller: barcode, decoration: InputDecoration(labelText: 'Barcode (optional)', border: const OutlineInputBorder(), suffixIcon: IconButton(onPressed: scan, icon: const Icon(Icons.qr_code_scanner), tooltip: 'Scan with camera'))),
+      const SizedBox(height: 22),
+      FilledButton.icon(onPressed: saving ? null : save, icon: const Icon(Icons.save_outlined), label: Text(saving ? 'Saving…' : 'Save product')),
+      const SizedBox(height: 10),
+      const Text('Tip: most USB barcode scanners work as a keyboard. Tap the barcode field and scan; the code is typed automatically.', style: TextStyle(color: Colors.black54)),
+    ]),
+  );
+}
 
 class BarcodeScannerPage extends StatefulWidget {
   const BarcodeScannerPage({super.key});
