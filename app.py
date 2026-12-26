@@ -217,6 +217,6 @@ def reports():
 @app.route("/health")
 def health(): return {"status":"ok","app":"Billing Counter"}
 
-with app.app_context(): init_db()
+from mobile_api import register_mobile_api\nregister_mobile_api(app)\n\nwith app.app_context(): init_db()
 
 if __name__=="__main__": app.run(host="0.0.0.0",port=int(os.environ.get("PORT",5000)),debug=False)
