@@ -30,6 +30,9 @@ def init_db():
     CREATE TABLE IF NOT EXISTS invoice_items(id INTEGER PRIMARY KEY, invoice_id INTEGER NOT NULL, product_id INTEGER, name TEXT NOT NULL, qty REAL NOT NULL, price REAL NOT NULL, amount REAL NOT NULL, FOREIGN KEY(invoice_id) REFERENCES invoices(id), FOREIGN KEY(product_id) REFERENCES products(id));
     CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY, invoice_id INTEGER NOT NULL, amount REAL NOT NULL, method TEXT DEFAULT 'Cash', reference TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(invoice_id) REFERENCES invoices(id));
     """)
+    columns = [row[1] for row in conn.execute("PRAGMA table_info(invoices)").fetchall()]
+    if "due_date" not in columns:
+        conn.execute("ALTER TABLE invoices ADD COLUMN due_date TEXT")
     conn.commit(); conn.close()
 
 def login_required(fn):
@@ -168,8 +171,8 @@ def add_payment(iid):
         amount=float(request.form["amount"])
         if amount<=0 or amount>inv["total"]-inv["paid"]: raise ValueError()
         db().execute("INSERT INTO payments(invoice_id,amount,method,reference) VALUES(?,?,?,?)",(iid,amount,request.form.get("method","Cash"),request.form.get("reference")))
-        paid=inv["paid"]+amount; status="Paid" if paid>=inv["total"] else "Partial"
-        db().execute("UPDATE invoices SET paid=?,status=? WHERE id=?",(paid,status,iid)); db().commit()
+        paid=inv["paid"]+amount; status="Paid" if paid>=inv["total"] else ("Partial" if paid>0 else "Unpaid")
+        db().execute("UPDATE invoices SET paid=?,status=?,due_date=CASE WHEN ?='Paid' THEN NULL ELSE due_date END WHERE id=?",(paid,status,status,iid)); db().commit()
         flash("Payment recorded.", "success")
     except (ValueError,KeyError): db().rollback(); flash("Enter a valid payment amount not exceeding the balance.", "error")
     return redirect(url_for("invoice_detail",iid=iid))
