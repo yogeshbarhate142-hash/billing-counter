@@ -25,7 +25,13 @@ class Api {
     if (r.statusCode >= 400) throw Exception(body['error'] ?? 'Request failed');
     return body;
   }
-  static Future<dynamic> post(String path, Map<String, dynamic> payload) async {\n    final r = await http.post(Uri.parse(apiBase + path), headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (token ?? '')}, body: jsonEncode(payload)).timeout(const Duration(seconds: 20));\n    final body = jsonDecode(r.body);\n    if (r.statusCode >= 400) throw Exception(body['error'] ?? 'Request failed');\n    return body;\n  }\n  static Future<void> login(String email, String password) async {
+  static Future<dynamic> post(String path, Map<String, dynamic> payload) async {
+    final r = await http.post(Uri.parse(apiBase + path), headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (token ?? '')}, body: jsonEncode(payload)).timeout(const Duration(seconds: 20));
+    final body = jsonDecode(r.body);
+    if (r.statusCode >= 400) throw Exception(body['error'] ?? 'Request failed');
+    return body;
+  }
+  static Future<void> login(String email, String password) async {
     final r = await http.post(Uri.parse(apiBase + '/login'), headers: {'Content-Type': 'application/json'}, body: jsonEncode({'email': email, 'password': password})).timeout(const Duration(seconds: 25));
     final body = jsonDecode(r.body);
     if (r.statusCode >= 400) throw Exception(body['error'] ?? 'Login failed');
@@ -49,7 +55,8 @@ class _GateState extends State<Gate> {
   Future<void> restore() async {
     final p = await SharedPreferences.getInstance(); Api.token = p.getString('mobicounter_token');
     if (Api.token != null) { try { await Api.get('/dashboard'); } catch (_) { Api.token = null; await p.remove('mobicounter_token'); } }
-    await Future<void>.delayed(const Duration(milliseconds: 1900));\n    if (mounted) setState(() => loading = false);
+    await Future<void>.delayed(const Duration(milliseconds: 1900));
+    if (mounted) setState(() => loading = false);
   }
   @override Widget build(BuildContext context) => loading ? const BrandSplash() : Api.token == null ? const LoginPage() : const HomePage();
 }
@@ -118,7 +125,8 @@ class _HomePageState extends State<HomePage> {
     final pages = [const DashboardPage(), const RecordsPage(title: 'Products', endpoint: '/products'), const RecordsPage(title: 'Customers', endpoint: '/customers'), const RecordsPage(title: 'Invoices', endpoint: '/invoices')];
     return Scaffold(appBar: AppBar(title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('MobiCounter', style: TextStyle(fontWeight: FontWeight.bold)), Text(business, style: const TextStyle(fontSize: 12, color: Colors.black54))]), actions: [IconButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BarcodeScannerPage())), icon: const Icon(Icons.qr_code_scanner_rounded), tooltip: 'Scan barcode'), IconButton(onPressed: () async { await Api.logout(); if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const LoginPage()), (_) => false); }, icon: const Icon(Icons.logout))]),
       body: IndexedStack(index: index, children: pages),
-      floatingActionButton: index == 1 ? FloatingActionButton.extended(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ProductFormPage())), icon: const Icon(Icons.add), label: const Text('Add product')) : null,\n      bottomNavigationBar: NavigationBar(selectedIndex: index, onDestinationSelected: (v) => setState(() => index = v), destinations: const [
+      floatingActionButton: index == 1 ? FloatingActionButton.extended(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ProductFormPage())), icon: const Icon(Icons.add), label: const Text('Add product')) : null,
+      bottomNavigationBar: NavigationBar(selectedIndex: index, onDestinationSelected: (v) => setState(() => index = v), destinations: const [
         NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: 'Home'),
         NavigationDestination(icon: Icon(Icons.inventory_2_outlined), label: 'Products'),
         NavigationDestination(icon: Icon(Icons.people_outline), label: 'Customers'),
