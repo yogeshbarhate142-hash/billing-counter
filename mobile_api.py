@@ -235,3 +235,94 @@ def register_mobile_api(app):
         )
         db().commit()
     app.register_blueprint(mobile_api)
+
+
+@mobile_api.post("/invoices")
+@mobile_login_required
+def create_invoice():
+    """Create a complete sale atomically and deduct stock."""
+    from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
+    data = request.get_json(silent=True) or {}
+    lines = data.get("items") or []
+    if not isinstance(lines, list) or not lines:
+        return jsonify({"error": "Add at least one product."}), 400
+
+    uid = g.mobile_user_id
+    conn = db()
+    try:
+        subtotal = Decimal("0.00")
+        valid = []
+        for line in lines:
+            product_id = int(line.get("product_id", 0))
+            qty = Decimal(str(line.get("qty", "0")))
+            if qty <= 0:
+                raise ValueError("Quantity must be greater than zero.")
+            product = conn.execute(
+                "SELECT id,name,price,stock FROM products WHERE id=? AND user_id=?",
+                (product_id, uid)
+            ).fetchone()
+            if not product:
+                raise ValueError("A selected product was not found.")
+            if Decimal(str(product["stock"])) < qty:
+                raise ValueError("Insufficient stock for " + product["name"])
+            price = Decimal(str(product["price"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            amount = (price * qty).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            subtotal += amount
+            valid.append((product, qty, price, amount))
+
+        discount = Decimal(str(data.get("discount", "0"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if discount < 0 or discount > subtotal:
+            raise ValueError("Discount must be between zero and subtotal.")
+        tax_rate = Decimal(str(data.get("tax_rate", "0")))
+        if tax_rate < 0 or tax_rate > 100:
+            raise ValueError("Tax rate is invalid.")
+        taxable = subtotal - discount
+        tax = (taxable * tax_rate / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        total = taxable + tax
+        paid = Decimal(str(data.get("amount_paid", "0"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        if paid < 0 or paid > total:
+            raise ValueError("Payment amount is invalid.")
+
+        customer_id = data.get("customer_id")
+        if customer_id:
+            customer = conn.execute(
+                "SELECT id FROM customers WHERE id=? AND user_id=?", (int(customer_id), uid)
+            ).fetchone()
+            if not customer:
+                raise ValueError("Selected customer was not found.")
+
+        conn.execute("BEGIN IMMEDIATE")
+        cur = conn.execute(
+            """INSERT INTO invoices(user_id,customer_id,invoice_no,subtotal,discount,tax,total,paid,status,due_date,notes)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (uid, customer_id, "", float(subtotal), float(discount), float(tax),
+             float(total), float(paid), "Paid" if paid == total else ("Partial" if paid > 0 else "Unpaid"),
+             data.get("due_date"), data.get("notes"))
+        )
+        invoice_id = cur.lastrowid
+        invoice_no = f"MC-{datetime.now():%Y%m}-{invoice_id:05d}"
+        conn.execute("UPDATE invoices SET invoice_no=? WHERE id=?", (invoice_no, invoice_id))
+        for product, qty, price, amount in valid:
+            changed = conn.execute(
+                "UPDATE products SET stock=stock-? WHERE id=? AND user_id=? AND stock>=?",
+                (float(qty), product["id"], uid, float(qty))
+            ).rowcount
+            if changed != 1:
+                raise ValueError("Stock changed. Please refresh and try again.")
+            conn.execute(
+                "INSERT INTO invoice_items(invoice_id,product_id,name,qty,price,amount) VALUES(?,?,?,?,?,?)",
+                (invoice_id, product["id"], product["name"], float(qty), float(price), float(amount))
+            )
+        if paid > 0:
+            conn.execute(
+                "INSERT INTO payments(invoice_id,amount,method,reference) VALUES(?,?,?,?)",
+                (invoice_id, float(paid), data.get("payment_method") or "Cash", data.get("payment_reference"))
+            )
+        conn.commit()
+        return jsonify({"id": invoice_id, "invoice_no": invoice_no, "subtotal": float(subtotal),
+                        "tax": float(tax), "total": float(total), "paid": float(paid),
+                        "balance": float(total - paid)}), 201
+    except (ValueError, TypeError, InvalidOperation, KeyError) as exc:
+        conn.rollback()
+        return jsonify({"error": str(exc) or "Invalid sale details."}), 400
