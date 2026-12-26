@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
-import 'package:qr_flutter/qr_flutter.dart';
 import 'local_store.dart';
 
 const apiBase = String.fromEnvironment('MOBICOUNTER_API', defaultValue: 'https://billing-counter-52zf.onrender.com/api/mobile');
@@ -20,10 +19,18 @@ class MobiCounterApp extends StatelessWidget {
 class Api {
   static String? token;
   static Future<dynamic> get(String path) async {
-    final r = await http.get(Uri.parse(apiBase + path), headers: {'Authorization': 'Bearer ' + (token ?? '')}).timeout(const Duration(seconds: 25));
-    final body = jsonDecode(r.body);
-    if (r.statusCode >= 400) throw Exception(body['error'] ?? 'Request failed');
-    return body;
+    final key = 'GET:' + path;
+    try {
+      final r = await http.get(Uri.parse(apiBase + path), headers: {'Authorization': 'Bearer ' + (token ?? '')}).timeout(const Duration(seconds: 12));
+      final body = jsonDecode(r.body);
+      if (r.statusCode >= 400) throw Exception(body['error'] ?? 'Request failed');
+      await LocalStore.instance.saveCache(key, body);
+      return body;
+    } catch (_) {
+      final cached = await LocalStore.instance.readCache(key);
+      if (cached != null) return cached;
+      rethrow;
+    }
   }
   static Future<dynamic> post(String path, Map<String, dynamic> payload) async {
     final r = await http.post(Uri.parse(apiBase + path), headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + (token ?? '')}, body: jsonEncode(payload)).timeout(const Duration(seconds: 20));
