@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'local_store.dart';
 
 const apiBase = String.fromEnvironment('MOBICOUNTER_API', defaultValue: 'https://billing-counter-52zf.onrender.com/api/mobile');
 void main() => runApp(const MobiCounterApp());
@@ -46,9 +49,41 @@ class _GateState extends State<Gate> {
   Future<void> restore() async {
     final p = await SharedPreferences.getInstance(); Api.token = p.getString('mobicounter_token');
     if (Api.token != null) { try { await Api.get('/dashboard'); } catch (_) { Api.token = null; await p.remove('mobicounter_token'); } }
-    if (mounted) setState(() => loading = false);
+    await Future<void>.delayed(const Duration(milliseconds: 1900));\n    if (mounted) setState(() => loading = false);
   }
-  @override Widget build(BuildContext context) => loading ? const Scaffold(body: Center(child: CircularProgressIndicator())) : Api.token == null ? const LoginPage() : const HomePage();
+  @override Widget build(BuildContext context) => loading ? const BrandSplash() : Api.token == null ? const LoginPage() : const HomePage();
+}
+
+
+class BrandSplash extends StatefulWidget {
+  const BrandSplash({super.key});
+  @override State<BrandSplash> createState() => _BrandSplashState();
+}
+class _BrandSplashState extends State<BrandSplash> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 1500))..forward();
+  @override void dispose() { _controller.dispose(); super.dispose(); }
+  @override Widget build(BuildContext context) {
+    final scale = CurvedAnimation(parent: _controller, curve: Curves.elasticOut);
+    final fade = CurvedAnimation(parent: _controller, curve: Curves.easeOut);
+    return Scaffold(
+      backgroundColor: const Color(0xFF07152E),
+      body: Stack(children: [
+        Positioned(top: -110, right: -70, child: Container(width: 300, height: 300, decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xFF2563EB).withOpacity(.18)))),
+        Positioned(bottom: -130, left: -80, child: Container(width: 320, height: 320, decoration: BoxDecoration(shape: BoxShape.circle, color: const Color(0xFF16B8A6).withOpacity(.12)))),
+        Center(child: FadeTransition(opacity: fade, child: ScaleTransition(scale: scale, child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 104, height: 104, decoration: BoxDecoration(borderRadius: BorderRadius.circular(30), gradient: const LinearGradient(colors: [Color(0xFF3B82F6), Color(0xFF14B8A6)]), boxShadow: [BoxShadow(color: const Color(0xFF3B82F6).withOpacity(.35), blurRadius: 35, spreadRadius: 3)]), child: const Icon(Icons.point_of_sale_rounded, color: Colors.white, size: 56)),
+          const SizedBox(height: 26),
+          const Text('MobiCounter', style: TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.w800, letterSpacing: .4)),
+          const SizedBox(height: 8),
+          const Text('BARHATE LABS', style: TextStyle(color: Color(0xFF67E8F9), letterSpacing: 4, fontSize: 12, fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          const Text('by Yogesh Barhate', style: TextStyle(color: Colors.white70, fontSize: 14)),
+          const SizedBox(height: 38),
+          const SizedBox(width: 26, height: 26, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white70)),
+        ]))))
+      ]),
+    );
+  }
 }
 
 class LoginPage extends StatefulWidget { const LoginPage({super.key}); @override State<LoginPage> createState() => _LoginPageState(); }
@@ -81,9 +116,9 @@ class _HomePageState extends State<HomePage> {
   @override void initState() { super.initState(); SharedPreferences.getInstance().then((p) { if (mounted) setState(() => business = p.getString('mobicounter_business') ?? business); }); }
   @override Widget build(BuildContext context) {
     final pages = [const DashboardPage(), const RecordsPage(title: 'Products', endpoint: '/products'), const RecordsPage(title: 'Customers', endpoint: '/customers'), const RecordsPage(title: 'Invoices', endpoint: '/invoices')];
-    return Scaffold(appBar: AppBar(title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('MobiCounter', style: TextStyle(fontWeight: FontWeight.bold)), Text(business, style: const TextStyle(fontSize: 12, color: Colors.black54))]), actions: [IconButton(onPressed: () async { await Api.logout(); if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const LoginPage()), (_) => false); }, icon: const Icon(Icons.logout))]),
+    return Scaffold(appBar: AppBar(title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('MobiCounter', style: TextStyle(fontWeight: FontWeight.bold)), Text(business, style: const TextStyle(fontSize: 12, color: Colors.black54))]), actions: [IconButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BarcodeScannerPage())), icon: const Icon(Icons.qr_code_scanner_rounded), tooltip: 'Scan barcode'), IconButton(onPressed: () async { await Api.logout(); if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const LoginPage()), (_) => false); }, icon: const Icon(Icons.logout))]),
       body: IndexedStack(index: index, children: pages),
-      bottomNavigationBar: NavigationBar(selectedIndex: index, onDestinationSelected: (v) => setState(() => index = v), destinations: const [
+      floatingActionButton: index == 1 ? FloatingActionButton.extended(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BarcodeScannerPage())), icon: const Icon(Icons.qr_code_scanner), label: const Text('Scan item')) : null,\n      bottomNavigationBar: NavigationBar(selectedIndex: index, onDestinationSelected: (v) => setState(() => index = v), destinations: const [
         NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: 'Home'),
         NavigationDestination(icon: Icon(Icons.inventory_2_outlined), label: 'Products'),
         NavigationDestination(icon: Icon(Icons.people_outline), label: 'Customers'),
@@ -133,6 +168,34 @@ class _RecordsPageState extends State<RecordsPage> {
       return Card(child: ListTile(leading: CircleAvatar(child: Icon(widget.title == 'Products' ? Icons.inventory_2_outlined : widget.title == 'Customers' ? Icons.person_outline : Icons.receipt_long_outlined)), title: Text(title), subtitle: Text(subtitle), trailing: Text(amount, style: const TextStyle(fontWeight: FontWeight.bold))));
     });
   }));
+}
+
+
+class BarcodeScannerPage extends StatefulWidget {
+  const BarcodeScannerPage({super.key});
+  @override State<BarcodeScannerPage> createState() => _BarcodeScannerPageState();
+}
+class _BarcodeScannerPageState extends State<BarcodeScannerPage> {
+  bool _sent = false;
+  @override Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Scan product barcode')),
+    body: Stack(children: [
+      MobileScanner(
+        onDetect: (capture) {
+          if (_sent) return;
+          final code = capture.barcodes.firstOrNull?.rawValue;
+          if (code == null || code.isEmpty) return;
+          _sent = true;
+          Navigator.pop(context, code);
+        },
+      ),
+      Align(alignment: Alignment.bottomCenter, child: Container(
+        margin: const EdgeInsets.all(22), padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(color: Colors.black.withOpacity(.72), borderRadius: BorderRadius.circular(16)),
+        child: const Text('Point the camera at a product barcode. USB scanners that type like a keyboard can also enter codes in product fields.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white)),
+      ))
+    ]),
+  );
 }
 
 class ErrorView extends StatelessWidget {
