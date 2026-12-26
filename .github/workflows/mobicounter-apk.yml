@@ -1,0 +1,31 @@
+name: Build MobiCounter APK
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'mobicounter/**'
+      - '.github/workflows/mobicounter-apk.yml'
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobicounter
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - name: Generate Android project
+        run: flutter create . --project-name mobicounter --org com.barhatelabs --platforms android
+      - name: Install packages
+        run: flutter pub get
+      - name: Static analysis
+        run: flutter analyze
+      - name: Build APK
+        run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mobicounter-release-apk
+          path: mobicounter/build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
