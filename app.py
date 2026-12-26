@@ -145,9 +145,14 @@ def new_invoice():
             initial_paid=max(0,float(request.form.get("amount_paid") or 0))
             if initial_paid > total: raise ValueError("Amount received cannot exceed the invoice total.")
             due_date=(request.form.get("due_date") or "").strip() or None
-            if due_date: date.fromisoformat(due_date)
+            if due_date:
+                parsed_due_date=date.fromisoformat(due_date)
+                if parsed_due_date < date.today():
+                    raise ValueError("Due date cannot be in the past.")
             if initial_paid < total and not due_date:
                 raise ValueError("Choose a due date for the unpaid balance.")
+            if initial_paid >= total:
+                due_date=None
             status="Paid" if initial_paid >= total else ("Partial" if initial_paid > 0 else "Unpaid")
             cur=db().execute("INSERT INTO invoices(user_id,customer_id,invoice_no,subtotal,discount,tax,total,paid,status,due_date,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?)",(uid,request.form.get("customer_id") or None,"",subtotal,discount,tax,total,initial_paid,status,due_date,request.form.get("notes")))
             if initial_paid > 0:
