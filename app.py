@@ -142,7 +142,16 @@ def new_invoice():
                 amount=qty*float(p["price"]); subtotal+=amount; valid.append((p,qty,amount))
             discount=max(0,float(request.form.get("discount") or 0)); tax_rate=max(0,float(request.form.get("tax") or 0))
             taxable=max(0,subtotal-discount); tax=taxable*tax_rate/100; total=taxable+tax
-            cur=db().execute("INSERT INTO invoices(user_id,customer_id,invoice_no,subtotal,discount,tax,total,notes) VALUES(?,?,?,?,?,?,?,?)",(uid,request.form.get("customer_id") or None,"",subtotal,discount,tax,total,request.form.get("notes")))
+            initial_paid=max(0,float(request.form.get("amount_paid") or 0))
+            if initial_paid > total: raise ValueError("Amount received cannot exceed the invoice total.")
+            due_date=(request.form.get("due_date") or "").strip() or None
+            if due_date: date.fromisoformat(due_date)
+            if initial_paid < total and not due_date:
+                raise ValueError("Choose a due date for the unpaid balance.")
+            status="Paid" if initial_paid >= total else ("Partial" if initial_paid > 0 else "Unpaid")
+            cur=db().execute("INSERT INTO invoices(user_id,customer_id,invoice_no,subtotal,discount,tax,total,paid,status,due_date,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?)",(uid,request.form.get("customer_id") or None,"",subtotal,discount,tax,total,initial_paid,status,due_date,request.form.get("notes")))
+            if initial_paid > 0:
+                db().execute("INSERT INTO payments(invoice_id,amount,method,reference) VALUES(?,?,?,?)",(cur.lastrowid,initial_paid,request.form.get("payment_method","Cash"),request.form.get("payment_reference")))
             iid=cur.lastrowid; invno=f"BC-{datetime.now():%Y%m}-{iid:04d}"
             db().execute("UPDATE invoices SET invoice_no=? WHERE id=?",(invno,iid))
             for p,qty,amount in valid:
