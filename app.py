@@ -30,6 +30,9 @@ def init_db():
     CREATE TABLE IF NOT EXISTS invoice_items(id INTEGER PRIMARY KEY, invoice_id INTEGER NOT NULL, product_id INTEGER, name TEXT NOT NULL, qty REAL NOT NULL, price REAL NOT NULL, amount REAL NOT NULL, FOREIGN KEY(invoice_id) REFERENCES invoices(id), FOREIGN KEY(product_id) REFERENCES products(id));
     CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY, invoice_id INTEGER NOT NULL, amount REAL NOT NULL, method TEXT DEFAULT 'Cash', reference TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY(invoice_id) REFERENCES invoices(id));
     """)
+    product_columns = [row[1] for row in conn.execute("PRAGMA table_info(products)").fetchall()]
+    if "barcode" not in product_columns:
+        conn.execute("ALTER TABLE products ADD COLUMN barcode TEXT")
     columns = [row[1] for row in conn.execute("PRAGMA table_info(invoices)").fetchall()]
     if "due_date" not in columns:
         conn.execute("ALTER TABLE invoices ADD COLUMN due_date TEXT")
@@ -95,10 +98,23 @@ def dashboard():
 def products():
     uid=session["user_id"]
     if request.method=="POST":
-        db().execute("INSERT INTO products(user_id,name,sku,price,stock,unit) VALUES(?,?,?,?,?,?)",(uid,request.form["name"].strip(),request.form.get("sku"),float(request.form.get("price") or 0),int(request.form.get("stock") or 0),request.form.get("unit") or "pcs")); db().commit()
+        barcode=(request.form.get("barcode") or "").strip()
+        exists=db().execute("SELECT id FROM products WHERE user_id=? AND barcode=?",(uid,barcode)).fetchone() if barcode else None
+        if exists:
+            flash("This barcode is already assigned to another product.", "error"); return redirect(url_for("products"))
+        db().execute("INSERT INTO products(user_id,name,sku,price,stock,unit,barcode) VALUES(?,?,?,?,?,?,?)",(uid,request.form["name"].strip(),request.form.get("sku"),float(request.form.get("price") or 0),int(request.form.get("stock") or 0),request.form.get("unit") or "pcs",barcode or None)); db().commit()
         flash("Product added.", "success"); return redirect(url_for("products"))
     items=db().execute("SELECT * FROM products WHERE user_id=? ORDER BY name",(uid,)).fetchall()
     return render_template("products.html",items=items)
+
+@app.route("/api/product-by-barcode")
+@login_required
+def product_by_barcode():
+    code=(request.args.get("barcode") or "").strip()
+    if not code: return {"error":"Enter or scan a barcode."},400
+    p=db().execute("SELECT id,name,price,stock,unit FROM products WHERE user_id=? AND barcode=?",(session["user_id"],code)).fetchone()
+    if not p: return {"error":"Barcode not found. Add it to a product first."},404
+    return dict(p)
 
 @app.route("/products/<int:pid>/delete",methods=["POST"])
 @login_required
