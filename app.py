@@ -219,4 +219,8 @@ def health(): return {"status":"ok","app":"Billing Counter"}
 
 with app.app_context(): init_db()
 
+# Register the authenticated mobile API after the existing production schema is initialized.
+from mobile_api import register_mobile_api
+register_mobile_api(app)
+
 if __name__=="__main__": app.run(host="0.0.0.0",port=int(os.environ.get("PORT",5000)),debug=False)
