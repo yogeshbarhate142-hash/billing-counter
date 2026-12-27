@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'local_store.dart';
 
-const apiBase = String.fromEnvironment('MOBICOUNTER_API', defaultValue: 'https://mobicounter-staging.onrender.com/api/mobile');
+const apiBase = String.fromEnvironment('MOBICOUNTER_API', defaultValue: 'https://billing-counter-52zf.onrender.com/api/mobile');
 void main() => runApp(const MobiCounterApp());
 
 class MobiCounterApp extends StatelessWidget {
