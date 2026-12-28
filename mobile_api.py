@@ -101,13 +101,13 @@ def products():
     if search:
         pattern = "%" + search + "%"
         rows = db().execute(
-            """SELECT id,name,sku,price,stock,unit,barcode FROM products
+            """SELECT id,name,sku,price,purchase_price,stock,unit,barcode FROM products
             WHERE user_id=? AND (name LIKE ? OR sku LIKE ? OR barcode LIKE ?) ORDER BY name LIMIT 100""",
             (g.mobile_user_id, pattern, pattern, pattern)
         ).fetchall()
     else:
         rows = db().execute(
-            "SELECT id,name,sku,price,stock,unit,barcode FROM products WHERE user_id=? ORDER BY name LIMIT 500",
+            "SELECT id,name,sku,price,purchase_price,stock,unit,barcode FROM products WHERE user_id=? ORDER BY name LIMIT 500",
             (g.mobile_user_id,)
         ).fetchall()
     return jsonify([dict(row) for row in rows])
@@ -122,8 +122,9 @@ def add_product():
         return jsonify({"error": "Product name is required."}), 400
     try:
         price = float(data.get("price", 0))
+        purchase_price = float(data.get("purchase_price", 0))
         stock = int(data.get("stock", 0))
-        if price < 0 or stock < 0:
+        if price < 0 or purchase_price < 0 or stock < 0:
             raise ValueError()
     except (TypeError, ValueError):
         return jsonify({"error": "Enter a valid price and stock quantity."}), 400
@@ -136,9 +137,9 @@ def add_product():
         if exists:
             return jsonify({"error": "Barcode already exists."}), 409
     cur = db().execute(
-        """INSERT INTO products(user_id,name,sku,price,stock,unit,barcode)
-        VALUES(?,?,?,?,?,?,?)""",
-        (g.mobile_user_id, name, data.get("sku"), price, stock,
+        """INSERT INTO products(user_id,name,sku,price,purchase_price,stock,unit,barcode)
+        VALUES(?,?,?,?,?,?,?,?)""",
+        (g.mobile_user_id, name, data.get("sku"), price, purchase_price, stock,
          data.get("unit") or "pcs", barcode)
     )
     db().commit()
@@ -356,3 +357,42 @@ def create_invoice():
     except (ValueError, TypeError, InvalidOperation, KeyError) as exc:
         conn.rollback()
         return jsonify({"error": str(exc) or "Invalid sale details."}), 400
+
+
+@mobile_api.get("/reports")
+@mobile_login_required
+def sales_reports():
+    """Daily, weekly and monthly sales summaries for the signed-in shop."""
+    from_date = str(request.args.get("from", "")).strip()
+    to_date = str(request.args.get("to", "")).strip()
+    period = str(request.args.get("period", "day")).strip().lower()
+    if period not in ("day", "week", "month"):
+        return jsonify({"error": "Period must be day, week or month."}), 400
+    if bool(from_date) != bool(to_date):
+        return jsonify({"error": "Provide both from and to dates."}), 400
+    uid = g.mobile_user_id
+    if from_date and to_date:
+        try:
+            datetime.strptime(from_date, "%Y-%m-%d")
+            datetime.strptime(to_date, "%Y-%m-%d")
+        except ValueError:
+            return jsonify({"error": "Dates must use YYYY-MM-DD."}), 400
+        if from_date > to_date:
+            return jsonify({"error": "Start date must not be after end date."}), 400
+        rows = db().execute(
+            """SELECT date(created_at) AS period,COUNT(*) AS invoices,
+            COALESCE(SUM(total),0) AS sales,COALESCE(SUM(paid),0) AS collected,
+            COALESCE(SUM(total-paid),0) AS due
+            FROM invoices WHERE user_id=? AND date(created_at)>=date(?) AND date(created_at)<=date(?)
+            GROUP BY date(created_at) ORDER BY period DESC""", (uid, from_date, to_date)
+        ).fetchall()
+    else:
+        grouping = {"day": "date(created_at)", "week": "strftime('%Y-W%W',created_at)",
+                    "month": "strftime('%Y-%m',created_at)"}[period]
+        rows = db().execute(
+            f"""SELECT {grouping} AS period,COUNT(*) AS invoices,
+            COALESCE(SUM(total),0) AS sales,COALESCE(SUM(paid),0) AS collected,
+            COALESCE(SUM(total-paid),0) AS due
+            FROM invoices WHERE user_id=? GROUP BY period ORDER BY period DESC LIMIT 90""", (uid,)
+        ).fetchall()
+    return jsonify({"period": period, "rows": [dict(row) for row in rows]})
