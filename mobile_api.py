@@ -396,3 +396,55 @@ def sales_reports():
             FROM invoices WHERE user_id=? GROUP BY period ORDER BY period DESC LIMIT 90""", (uid,)
         ).fetchall()
     return jsonify({"period": period, "rows": [dict(row) for row in rows]})
+
+
+@mobile_api.get("/backup/export")
+@mobile_login_required
+def export_backup():
+    """Return a complete, account-scoped backup for the authenticated shop."""
+    uid = g.mobile_user_id
+    conn = db()
+    user = conn.execute(
+        "SELECT id,business,owner,email,created_at FROM users WHERE id=?", (uid,)
+    ).fetchone()
+    products = conn.execute(
+        """SELECT id,name,sku,price,purchase_price,stock,unit,barcode
+        FROM products WHERE user_id=? ORDER BY id""", (uid,)
+    ).fetchall()
+    customers = conn.execute(
+        """SELECT id,name,phone,email,address FROM customers
+        WHERE user_id=? ORDER BY id""", (uid,)
+    ).fetchall()
+    invoices = conn.execute(
+        """SELECT id,customer_id,invoice_no,subtotal,discount,tax,total,paid,
+        status,notes,created_at,due_date FROM invoices
+        WHERE user_id=? ORDER BY id""", (uid,)
+    ).fetchall()
+    invoice_ids = [row["id"] for row in invoices]
+    items = []
+    payments = []
+    if invoice_ids:
+        placeholders = ",".join("?" for _ in invoice_ids)
+        items = conn.execute(
+            f"""SELECT id,invoice_id,product_id,name,qty,price,amount
+            FROM invoice_items WHERE invoice_id IN ({placeholders}) ORDER BY id""",
+            invoice_ids
+        ).fetchall()
+        payments = conn.execute(
+            f"""SELECT id,invoice_id,amount,method,reference,created_at
+            FROM payments WHERE invoice_id IN ({placeholders}) ORDER BY id""",
+            invoice_ids
+        ).fetchall()
+    return jsonify({
+        "format": "mobicounter-backup",
+        "version": 1,
+        "created_at": datetime.utcnow().isoformat() + "Z",
+        "business": dict(user) if user else {},
+        "data": {
+            "products": [dict(row) for row in products],
+            "customers": [dict(row) for row in customers],
+            "invoices": [dict(row) for row in invoices],
+            "invoice_items": [dict(row) for row in items],
+            "payments": [dict(row) for row in payments]
+        }
+    })
