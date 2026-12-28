@@ -130,7 +130,7 @@ class _HomePageState extends State<HomePage> {
   @override void initState() { super.initState(); SharedPreferences.getInstance().then((p) { if (mounted) setState(() => business = p.getString('mobicounter_business') ?? business); }); }
   @override Widget build(BuildContext context) {
     final pages = [const DashboardPage(), const RecordsPage(title: 'Products', endpoint: '/products'), const RecordsPage(title: 'Customers', endpoint: '/customers'), const RecordsPage(title: 'Invoices', endpoint: '/invoices')];
-    return Scaffold(appBar: AppBar(title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('MobiCounter', style: TextStyle(fontWeight: FontWeight.bold)), Text(business, style: const TextStyle(fontSize: 12, color: Colors.black54))]), actions: [IconButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BarcodeScannerPage())), icon: const Icon(Icons.qr_code_scanner_rounded), tooltip: 'Scan barcode'), IconButton(onPressed: () async { await Api.logout(); if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const LoginPage()), (_) => false); }, icon: const Icon(Icons.logout))]),
+    return Scaffold(appBar: AppBar(title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('MobiCounter', style: TextStyle(fontWeight: FontWeight.bold)), Text(business, style: const TextStyle(fontSize: 12, color: Colors.black54))]), actions: [IconButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SalesReportsPage())), icon: const Icon(Icons.analytics_outlined), tooltip: 'Sales reports'), IconButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BarcodeScannerPage())), icon: const Icon(Icons.qr_code_scanner_rounded), tooltip: 'Scan barcode'), IconButton(onPressed: () async { await Api.logout(); if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const LoginPage()), (_) => false); }, icon: const Icon(Icons.logout))]),
       body: IndexedStack(index: index, children: pages),
       floatingActionButton: index == 1 ? FloatingActionButton.extended(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ProductFormPage())), icon: const Icon(Icons.add), label: const Text('Add product')) : index == 3 ? FloatingActionButton.extended(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const InvoiceCheckoutPage())), icon: const Icon(Icons.add_shopping_cart), label: const Text('New bill')) : null,
       bottomNavigationBar: NavigationBar(selectedIndex: index, onDestinationSelected: (v) => setState(() => index = v), destinations: const [
@@ -216,9 +216,9 @@ class ProductFormPage extends StatefulWidget {
   @override State<ProductFormPage> createState() => _ProductFormPageState();
 }
 class _ProductFormPageState extends State<ProductFormPage> {
-  final name = TextEditingController(), price = TextEditingController(), stock = TextEditingController(text: '0'), barcode = TextEditingController();
+  final name = TextEditingController(), cost = TextEditingController(text: '0'), price = TextEditingController(), stock = TextEditingController(text: '0'), barcode = TextEditingController();
   bool saving = false;
-  @override void dispose() { name.dispose(); price.dispose(); stock.dispose(); barcode.dispose(); super.dispose(); }
+  @override void dispose() { name.dispose(); cost.dispose(); price.dispose(); stock.dispose(); barcode.dispose(); super.dispose(); }
   Future<void> scan() async {
     final code = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const BarcodeScannerPage()));
     if (code != null && mounted) setState(() => barcode.text = code);
@@ -229,7 +229,7 @@ class _ProductFormPageState extends State<ProductFormPage> {
     }
     setState(() => saving = true);
     try {
-      await Api.post('/products', {'name': name.text.trim(), 'price': double.parse(price.text), 'stock': int.parse(stock.text), 'barcode': barcode.text.trim(), 'unit': 'pcs'});
+      await Api.post('/products', {'name': name.text.trim(), 'price': double.parse(price.text), 'purchase_price': double.tryParse(cost.text) ?? 0, 'stock': int.parse(stock.text), 'barcode': barcode.text.trim(), 'unit': 'pcs'});
       if (mounted) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Product saved.'))); Navigator.pop(context, true); }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
@@ -241,6 +241,8 @@ class _ProductFormPageState extends State<ProductFormPage> {
       TextField(controller: name, textCapitalization: TextCapitalization.sentences, decoration: const InputDecoration(labelText: 'Product name', border: OutlineInputBorder(), prefixIcon: Icon(Icons.inventory_2_outlined))),
       const SizedBox(height: 12),
       Row(children: [
+        Expanded(child: TextField(controller: cost, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Purchase cost (₹)', border: OutlineInputBorder()))),
+        const SizedBox(width: 10),
         Expanded(child: TextField(controller: price, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Selling price (₹)', border: OutlineInputBorder()))),
         const SizedBox(width: 10),
         Expanded(child: TextField(controller: stock, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Opening stock', border: OutlineInputBorder()))),
@@ -445,6 +447,51 @@ class _InvoiceCheckoutPageState extends State<InvoiceCheckoutPage> {
           FilledButton.icon(onPressed: saving || cart.isEmpty ? null : submitInvoice, icon: const Icon(Icons.receipt_long), label: Text(saving ? 'Saving bill…' : 'Save cash bill')),
         ]),
       )),
+    ]),
+  );
+}
+
+
+class SalesReportsPage extends StatefulWidget {
+  const SalesReportsPage({super.key});
+  @override State<SalesReportsPage> createState() => _SalesReportsPageState();
+}
+class _SalesReportsPageState extends State<SalesReportsPage> {
+  String period = 'day';
+  late Future<dynamic> report;
+  @override void initState() { super.initState(); report = Api.get('/reports?period=day'); }
+  void change(String value) { setState(() { period = value; report = Api.get('/reports?period=$value'); }); }
+  String money(dynamic v) => '₹${(double.tryParse('$v') ?? 0).toStringAsFixed(2)}';
+  @override Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Sales reports')),
+    body: Column(children: [
+      Padding(padding: const EdgeInsets.all(12), child: SegmentedButton<String>(
+        segments: const [
+          ButtonSegment(value: 'day', label: Text('Daily'), icon: Icon(Icons.today)),
+          ButtonSegment(value: 'week', label: Text('Weekly'), icon: Icon(Icons.date_range)),
+          ButtonSegment(value: 'month', label: Text('Monthly'), icon: Icon(Icons.calendar_month)),
+        ],
+        selected: {period}, onSelectionChanged: (v) => change(v.first),
+      )),
+      Expanded(child: FutureBuilder<dynamic>(future: report, builder: (context, s) {
+        if (s.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
+        if (s.hasError) return ErrorView(error: s.error.toString(), retry: () => change(period));
+        final rows = (s.data['rows'] as List?) ?? [];
+        if (rows.isEmpty) return const Center(child: Text('No sales recorded for this period.'));
+        return ListView.separated(padding: const EdgeInsets.all(12), itemCount: rows.length, separatorBuilder: (_, __) => const SizedBox(height: 6), itemBuilder: (_, i) {
+          final row = rows[i];
+          return Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('${row['period']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 18, runSpacing: 8, children: [
+              Text('Sales: ${money(row['sales'])}'),
+              Text('Collected: ${money(row['collected'])}'),
+              Text('Due: ${money(row['due'])}'),
+              Text('Bills: ${row['invoices']}'),
+            ]),
+          ])));
+        });
+      })),
     ]),
   );
 }
