@@ -132,7 +132,7 @@ class _HomePageState extends State<HomePage> {
     final pages = [const DashboardPage(), const RecordsPage(title: 'Products', endpoint: '/products'), const RecordsPage(title: 'Customers', endpoint: '/customers'), const RecordsPage(title: 'Invoices', endpoint: '/invoices')];
     return Scaffold(appBar: AppBar(title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [const Text('MobiCounter', style: TextStyle(fontWeight: FontWeight.bold)), Text(business, style: const TextStyle(fontSize: 12, color: Colors.black54))]), actions: [IconButton(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const BarcodeScannerPage())), icon: const Icon(Icons.qr_code_scanner_rounded), tooltip: 'Scan barcode'), IconButton(onPressed: () async { await Api.logout(); if (mounted) Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const LoginPage()), (_) => false); }, icon: const Icon(Icons.logout))]),
       body: IndexedStack(index: index, children: pages),
-      floatingActionButton: index == 1 ? FloatingActionButton.extended(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ProductFormPage())), icon: const Icon(Icons.add), label: const Text('Add product')) : null,
+      floatingActionButton: index == 1 ? FloatingActionButton.extended(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ProductFormPage())), icon: const Icon(Icons.add), label: const Text('Add product')) : index == 3 ? FloatingActionButton.extended(onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const InvoiceCheckoutPage())), icon: const Icon(Icons.add_shopping_cart), label: const Text('New bill')) : null,
       bottomNavigationBar: NavigationBar(selectedIndex: index, onDestinationSelected: (v) => setState(() => index = v), destinations: const [
         NavigationDestination(icon: Icon(Icons.dashboard_outlined), label: 'Home'),
         NavigationDestination(icon: Icon(Icons.inventory_2_outlined), label: 'Products'),
@@ -286,4 +286,165 @@ class ErrorView extends StatelessWidget {
   final String error; final Future<void> Function() retry;
   const ErrorView({super.key, required this.error, required this.retry});
   @override Widget build(BuildContext context) => Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(mainAxisSize: MainAxisSize.min, children: [const Icon(Icons.cloud_off, size: 42), const SizedBox(height: 12), Text(error, textAlign: TextAlign.center), const SizedBox(height: 12), OutlinedButton(onPressed: retry, child: const Text('Try again'))])));
+}
+
+
+class InvoiceCheckoutPage extends StatefulWidget {
+  const InvoiceCheckoutPage({super.key});
+  @override State<InvoiceCheckoutPage> createState() => _InvoiceCheckoutPageState();
+}
+
+class _InvoiceCheckoutPageState extends State<InvoiceCheckoutPage> {
+  final search = TextEditingController();
+  final received = TextEditingController(text: '0');
+  final scanner = MobileScannerController(detectionSpeed: DetectionSpeed.normal);
+  final List<Map<String, dynamic>> cart = [];
+  final Map<String, DateTime> recentScans = {};
+  List<dynamic> results = [];
+  bool searching = false, saving = false;
+  String paymentMethod = 'Cash';
+  String? scanMessage;
+
+  @override void dispose() {
+    search.dispose(); received.dispose(); scanner.dispose(); super.dispose();
+  }
+
+  double get subtotal => cart.fold(0, (v, p) => v + (double.tryParse('${p['price']}') ?? 0) * (double.tryParse('${p['qty']}') ?? 0));
+  double get amountReceived => double.tryParse(received.text) ?? 0;
+  double get balance => subtotal - amountReceived;
+
+  Future<void> findProducts(String q) async {
+    if (q.trim().isEmpty) { if (mounted) setState(() => results = []); return; }
+    setState(() => searching = true);
+    try {
+      final data = await Api.get('/products?q=${Uri.encodeQueryComponent(q.trim())}');
+      if (mounted) setState(() => results = data as List);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Product search failed: $e')));
+    } finally { if (mounted) setState(() => searching = false); }
+  }
+
+  void addProduct(Map<String, dynamic> product, {bool scanned = false}) {
+    final id = product['id'];
+    final index = cart.indexWhere((p) => p['id'] == id);
+    setState(() {
+      if (index >= 0) {
+        cart[index]['qty'] = (double.tryParse('${cart[index]['qty']}') ?? 0) + 1;
+      } else {
+        cart.add({...product, 'qty': 1.0});
+      }
+      results = [];
+      search.clear();
+      scanMessage = scanned ? '✓ ${product['name']} added' : null;
+    });
+    if (scanned) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('✓ ${product['name']} added to bill'),
+        backgroundColor: Colors.green,
+        duration: const Duration(milliseconds: 1100),
+      ));
+    }
+  }
+
+  Future<void> onBarcode(String code) async {
+    final now = DateTime.now();
+    final last = recentScans[code];
+    if (last != null && now.difference(last) < const Duration(seconds: 2)) return;
+    recentScans[code] = now;
+    try {
+      final data = await Api.get('/products?q=${Uri.encodeQueryComponent(code)}') as List;
+      final matches = data.where((p) => (p['barcode'] ?? '').toString() == code).toList();
+      if (matches.isEmpty) {
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('No product found for barcode $code')));
+        return;
+      }
+      if (mounted) addProduct(Map<String, dynamic>.from(matches.first), scanned: true);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Barcode lookup failed: $e')));
+    }
+  }
+
+  Future<void> submitInvoice() async {
+    if (cart.isEmpty) return;
+    if (amountReceived < 0 || amountReceived > subtotal) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Received amount must be between ₹0 and the bill total.')));
+      return;
+    }
+    if (paymentMethod == 'UPI') {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('UPI confirmation is not connected yet. No payment has been marked successful.')));
+      return;
+    }
+    setState(() => saving = true);
+    try {
+      final result = await Api.post('/invoices', {
+        'items': cart.map((p) => {'product_id': p['id'], 'qty': p['qty']}).toList(),
+        'amount_paid': amountReceived,
+        'payment_method': paymentMethod,
+      });
+      if (!mounted) return;
+      await scanner.stop();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Bill ${result['invoice_no']} saved. Balance: ₹${(result['balance'] as num).toStringAsFixed(2)}')));
+      Navigator.pop(context, true);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+    } finally { if (mounted) setState(() => saving = false); }
+  }
+
+  @override Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('New bill')),
+    body: Column(children: [
+      SizedBox(height: 178, child: Stack(children: [
+        MobileScanner(controller: scanner, onDetect: (capture) {
+          final code = capture.barcodes.firstOrNull?.rawValue;
+          if (code != null && code.isNotEmpty) onBarcode(code);
+        }),
+        Positioned(left: 12, right: 12, bottom: 10, child: Container(
+          padding: const EdgeInsets.all(9),
+          decoration: BoxDecoration(color: Colors.black.withOpacity(.68), borderRadius: BorderRadius.circular(10)),
+          child: const Text('Camera scanner is active. Point at a product barcode.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white)),
+        )),
+      ])),
+      Padding(padding: const EdgeInsets.all(10), child: TextField(
+        controller: search, onChanged: findProducts,
+        decoration: InputDecoration(prefixIcon: const Icon(Icons.search), hintText: 'Search product name or barcode', border: const OutlineInputBorder(), suffixIcon: searching ? const Padding(padding: EdgeInsets.all(12), child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))) : null),
+      )),
+      if (results.isNotEmpty) SizedBox(height: 120, child: ListView.builder(itemCount: results.length, itemBuilder: (_, i) {
+        final p = Map<String, dynamic>.from(results[i]);
+        return ListTile(dense: true, title: Text(p['name'] ?? 'Product'), subtitle: Text('Stock: ${p['stock']}'), trailing: Text('₹${p['price']}'), onTap: () => addProduct(p));
+      })),
+      Expanded(child: cart.isEmpty ? const Center(child: Text('Scan or search for products to start a bill.')) : ListView.builder(
+        itemCount: cart.length, itemBuilder: (_, i) {
+          final p = cart[i];
+          final qty = double.tryParse('${p['qty']}') ?? 1;
+          final price = double.tryParse('${p['price']}') ?? 0;
+          return Card(margin: const EdgeInsets.symmetric(horizontal: 10, vertical: 4), child: ListTile(
+            title: Text(p['name'] ?? 'Product'),
+            subtitle: Text('₹${price.toStringAsFixed(2)} each • Total ₹${(price * qty).toStringAsFixed(2)}'),
+            leading: IconButton(icon: const Icon(Icons.remove_circle_outline), onPressed: () => setState(() { if (qty <= 1) { cart.removeAt(i); } else { cart[i]['qty'] = qty - 1; } })),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text(qty.toStringAsFixed(qty == qty.roundToDouble() ? 0 : 2)),
+              IconButton(icon: const Icon(Icons.add_circle_outline), onPressed: () => setState(() => cart[i]['qty'] = qty + 1)),
+              IconButton(icon: const Icon(Icons.delete_outline, color: Colors.red), onPressed: () => setState(() => cart.removeAt(i))),
+            ]),
+          ));
+        },
+      )),
+      SafeArea(top: false, child: Container(
+        padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: Theme.of(context).colorScheme.surface, boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 8)]),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [const Text('Bill total'), Text('₹${subtotal.toStringAsFixed(2)}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold))]),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(child: TextField(controller: received, keyboardType: const TextInputType.numberWithOptions(decimal: true), onChanged: (_) => setState(() {}), decoration: const InputDecoration(labelText: 'Amount received (₹)', border: OutlineInputBorder(), isDense: true))),
+            const SizedBox(width: 8),
+            Expanded(child: DropdownButtonFormField<String>(value: paymentMethod, decoration: const InputDecoration(labelText: 'Payment', border: OutlineInputBorder(), isDense: true), items: const [DropdownMenuItem(value: 'Cash', child: Text('Cash')), DropdownMenuItem(value: 'UPI', child: Text('UPI (not active)'))], onChanged: (v) => setState(() => paymentMethod = v ?? 'Cash'))),
+          ]),
+          const SizedBox(height: 6),
+          Text('Remaining: ₹${balance.toStringAsFixed(2)}', textAlign: TextAlign.end),
+          const SizedBox(height: 8),
+          FilledButton.icon(onPressed: saving || cart.isEmpty ? null : submitInvoice, icon: const Icon(Icons.receipt_long), label: Text(saving ? 'Saving bill…' : 'Save cash bill')),
+        ]),
+      )),
+    ]),
+  );
 }
