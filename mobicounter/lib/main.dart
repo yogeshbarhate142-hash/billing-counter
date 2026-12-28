@@ -5,7 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'local_store.dart';
 
-const apiBase = String.fromEnvironment('MOBICOUNTER_API', defaultValue: 'https://billing-counter-52zf.onrender.com/api/mobile');
+const apiBase = String.fromEnvironment('MOBICOUNTER_API', defaultValue: 'https://mobicounter-staging.onrender.com/api/mobile');
 void main() => runApp(const MobiCounterApp());
 
 class MobiCounterApp extends StatelessWidget {
@@ -167,9 +167,32 @@ class RecordsPage extends StatefulWidget {
 }
 class _RecordsPageState extends State<RecordsPage> {
   late Future<dynamic> data;
+  final search = TextEditingController();
+  DateTime? selectedDate;
   @override void initState() { super.initState(); data = Api.get(widget.endpoint); }
-  Future<void> refresh() async { setState(() => data = Api.get(widget.endpoint)); await data; }
-  @override Widget build(BuildContext context) => RefreshIndicator(onRefresh: refresh, child: FutureBuilder<dynamic>(future: data, builder: (context, s) {
+  @override void dispose() { search.dispose(); super.dispose(); }
+  String get requestPath {
+    final params = <String>[];
+    if (search.text.trim().isNotEmpty && (widget.title == "Products" || widget.title == "Customers")) {
+      params.add("q=" + Uri.encodeQueryComponent(search.text.trim()));
+    }
+    if (selectedDate != null && widget.title == "Invoices") {
+      final d = selectedDate!;
+      params.add("date=${d.year.toString().padLeft(4, "0")}-${d.month.toString().padLeft(2, "0")}-${d.day.toString().padLeft(2, "0")}");
+    }
+    return widget.endpoint + (params.isEmpty ? "" : "?" + params.join("&"));
+  }
+  Future<void> refresh() async { setState(() => data = Api.get(requestPath)); await data; }
+  Future<void> chooseDate() async {
+    final picked = await showDatePicker(context: context, initialDate: selectedDate ?? DateTime.now(), firstDate: DateTime(2020), lastDate: DateTime.now());
+    if (picked != null) { setState(() { selectedDate = picked; data = Api.get(requestPath); }); }
+  }
+  @override Widget build(BuildContext context) => Column(children: [
+    if (widget.title == "Products" || widget.title == "Customers")
+      Padding(padding: const EdgeInsets.fromLTRB(12, 12, 12, 4), child: TextField(controller: search, onChanged: (_) => refresh(), decoration: InputDecoration(prefixIcon: const Icon(Icons.search), hintText: widget.title == "Products" ? "Search product name or barcode" : "Search customer name or phone", border: const OutlineInputBorder(), suffixIcon: IconButton(icon: const Icon(Icons.clear), onPressed: () { search.clear(); refresh(); })))),
+    if (widget.title == "Invoices")
+      Padding(padding: const EdgeInsets.fromLTRB(12, 12, 12, 4), child: Row(children: [Expanded(child: Text(selectedDate == null ? "All sales" : "Sales on ${selectedDate!.day}/${selectedDate!.month}/${selectedDate!.year}")), OutlinedButton.icon(onPressed: chooseDate, icon: const Icon(Icons.calendar_month), label: const Text("Choose date")), if (selectedDate != null) IconButton(onPressed: () { setState(() { selectedDate = null; data = Api.get(requestPath); }); }, icon: const Icon(Icons.clear))])),
+    Expanded(child: RefreshIndicator(onRefresh: refresh, child: FutureBuilder<dynamic>(future: data, builder: (context, s) {
     if (s.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
     if (s.hasError) return ErrorView(error: s.error.toString(), retry: refresh);
     final items = s.data as List;
@@ -182,7 +205,8 @@ class _RecordsPageState extends State<RecordsPage> {
       else { title = m['invoice_no'] ?? 'Invoice'; subtitle = (m['customer'] ?? 'Walk-in').toString() + ' • ' + (m['status'] ?? '').toString(); amount = '₹' + m['total'].toString(); }
       return Card(child: ListTile(leading: CircleAvatar(child: Icon(widget.title == 'Products' ? Icons.inventory_2_outlined : widget.title == 'Customers' ? Icons.person_outline : Icons.receipt_long_outlined)), title: Text(title), subtitle: Text(subtitle), trailing: Text(amount, style: const TextStyle(fontWeight: FontWeight.bold))));
     });
-  }));
+  }))),
+  ]);
 }
 
 
