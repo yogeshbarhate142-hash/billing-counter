@@ -33,6 +33,8 @@ def init_db():
     product_columns = [row[1] for row in conn.execute("PRAGMA table_info(products)").fetchall()]
     if "barcode" not in product_columns:
         conn.execute("ALTER TABLE products ADD COLUMN barcode TEXT")
+    if "purchase_price" not in product_columns:
+        conn.execute("ALTER TABLE products ADD COLUMN purchase_price REAL NOT NULL DEFAULT 0")
     columns = [row[1] for row in conn.execute("PRAGMA table_info(invoices)").fetchall()]
     if "due_date" not in columns:
         conn.execute("ALTER TABLE invoices ADD COLUMN due_date TEXT")
