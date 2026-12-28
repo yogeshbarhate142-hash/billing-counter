@@ -475,7 +475,7 @@ class _SalesReportsPageState extends State<SalesReportsPage> {
       )),
       Expanded(child: FutureBuilder<dynamic>(future: report, builder: (context, s) {
         if (s.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
-        if (s.hasError) return ErrorView(error: s.error.toString(), retry: () => change(period));
+        if (s.hasError) return ErrorView(error: s.error.toString(), retry: () async { change(period); });
         final rows = (s.data['rows'] as List?) ?? [];
         if (rows.isEmpty) return const Center(child: Text('No sales recorded for this period.'));
         return ListView.separated(padding: const EdgeInsets.all(12), itemCount: rows.length, separatorBuilder: (_, __) => const SizedBox(height: 6), itemBuilder: (_, i) {
