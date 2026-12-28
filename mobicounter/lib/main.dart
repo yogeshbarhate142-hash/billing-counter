@@ -509,10 +509,10 @@ class InvoiceDetailPage extends StatefulWidget {
 class _InvoiceDetailPageState extends State<InvoiceDetailPage> {
   late Future<dynamic> detail;
   bool busy = false;
-  @override void initState() { super.initState(); detail = Api.get('/invoices/\${widget.invoiceId}'); }
-  Future<void> reload() async { setState(() => detail = Api.get('/invoices/\${widget.invoiceId}')); await detail; }
+  @override void initState() { super.initState(); detail = Api.get('/invoices/${widget.invoiceId}'); }
+  Future<void> reload() async { setState(() => detail = Api.get('/invoices/${widget.invoiceId}')); await detail; }
   double num(dynamic v) => double.tryParse('$v') ?? 0;
-  String money(dynamic v) => '₹\${num(v).toStringAsFixed(2)}';
+  String money(dynamic v) => '₹${num(v).toStringAsFixed(2)}';
 
   Future<void> recordPayment(dynamic invoice) async {
     final amount = TextEditingController(text: (num(invoice['total']) - num(invoice['paid'])).toStringAsFixed(2));
@@ -522,7 +522,7 @@ class _InvoiceDetailPageState extends State<InvoiceDetailPage> {
     final result = await showDialog<Map<String, dynamic>>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setDialog) => AlertDialog(
       title: const Text('Record payment'),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text('Balance due: \${money(remaining)}'),
+        Text('Balance due: ${money(remaining)}'),
         TextField(controller: amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Amount received')),
         DropdownButtonFormField<String>(initialValue: method, decoration: const InputDecoration(labelText: 'Payment method'), items: const [DropdownMenuItem(value: 'Cash', child: Text('Cash')), DropdownMenuItem(value: 'UPI', child: Text('UPI')), DropdownMenuItem(value: 'Bank', child: Text('Bank / other'))], onChanged: (v) => setDialog(() => method = v ?? 'Cash')),
         TextField(controller: reference, decoration: const InputDecoration(labelText: 'Reference (optional)')),
@@ -537,7 +537,7 @@ class _InvoiceDetailPageState extends State<InvoiceDetailPage> {
     if (result == null) return;
     setState(() => busy = true);
     try {
-      await Api.post('/invoices/\${widget.invoiceId}/payments', result);
+      await Api.post('/invoices/${widget.invoiceId}/payments', result);
       await reload();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Payment recorded')));
     } catch (e) {
@@ -552,20 +552,20 @@ class _InvoiceDetailPageState extends State<InvoiceDetailPage> {
     final doc = pw.Document();
     doc.addPage(pw.Page(build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
       pw.Text('MobiCounter', style: pw.TextStyle(fontSize: 22, fontWeight: pw.FontWeight.bold)),
-      pw.Text('\${inv['invoice_no'] ?? widget.invoiceNo}'),
-      pw.Text('Date: \${inv['created_at'] ?? ''}'),
-      pw.Text('Customer: \${inv['customer'] ?? 'Walk-in'}'),
+      pw.Text('${inv['invoice_no'] ?? widget.invoiceNo}'),
+      pw.Text('Date: ${inv['created_at'] ?? ''}'),
+      pw.Text('Customer: ${inv['customer'] ?? 'Walk-in'}'),
       pw.SizedBox(height: 16),
-      pw.Table.fromTextArray(headers: ['Item', 'Qty', 'Rate', 'Amount'], data: items.map((x) => [ '\${x['name']}', '\${x['qty']}', money(x['price']), money(x['amount']) ]).toList()),
+      pw.Table.fromTextArray(headers: ['Item', 'Qty', 'Rate', 'Amount'], data: items.map((x) => [ '${x['name']}', '${x['qty']}', money(x['price']), money(x['amount']) ]).toList()),
       pw.SizedBox(height: 12),
       pw.Align(alignment: pw.Alignment.centerRight, child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
-        pw.Text('Total: \${money(inv['total'])}'),
-        pw.Text('Paid: \${money(inv['paid'])}'),
-        pw.Text('Balance: \${money(num(inv['total']) - num(inv['paid']))}', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+        pw.Text('Total: ${money(inv['total'])}'),
+        pw.Text('Paid: ${money(inv['paid'])}'),
+        pw.Text('Balance: ${money(num(inv['total']) - num(inv['paid']))}', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
       ])),
       pw.SizedBox(height: 12),
       pw.Text('Payment history', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
-      ...payments.map((p) => pw.Text('\${p['created_at']} • \${p['method']} • \${money(p['amount'])}')),
+      ...payments.map((p) => pw.Text('${p['created_at']} • ${p['method']} • ${money(p['amount'])}')),
       pw.Spacer(),
       pw.Center(child: pw.Text('Thank you for shopping with us')),
     ])));
@@ -585,22 +585,22 @@ class _InvoiceDetailPageState extends State<InvoiceDetailPage> {
       return ListView(padding: const EdgeInsets.all(16), children: [
         Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(inv['customer'] ?? 'Walk-in customer', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          Text('\${inv['created_at'] ?? ''}'),
+          Text('${inv['created_at'] ?? ''}'),
           const Divider(),
           _amountRow('Invoice total', money(total)),
           _amountRow('Paid', money(paid)),
           _amountRow('Balance due', money(balance), bold: true),
           const SizedBox(height: 8),
-          Chip(label: Text('\${inv['status'] ?? 'Unpaid'}')),
+          Chip(label: Text('${inv['status'] ?? 'Unpaid'}')),
           if (balance > 0) SizedBox(width: double.infinity, child: FilledButton.icon(onPressed: busy ? null : () => recordPayment(inv), icon: const Icon(Icons.payments), label: const Text('Record payment'))),
         ]))),
         const SizedBox(height: 12),
         const Text('Items', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-        ...items.map((x) => Card(child: ListTile(title: Text('\${x['name']}'), subtitle: Text('\${x['qty']} × \${money(x['price'])}'), trailing: Text(money(x['amount']))))),
+        ...items.map((x) => Card(child: ListTile(title: Text('${x['name']}'), subtitle: Text('${x['qty']} × ${money(x['price'])}'), trailing: Text(money(x['amount']))))),
         const SizedBox(height: 12),
         const Text('Payment history', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
         if (payments.isEmpty) const Padding(padding: EdgeInsets.all(12), child: Text('No payments recorded yet.')),
-        ...payments.map((p) => Card(child: ListTile(leading: const Icon(Icons.payments_outlined), title: Text('\${p['method']} • \${money(p['amount'])}'), subtitle: Text('\${p['created_at'] ?? ''}\${(p['reference'] ?? '').toString().isEmpty ? '' : ' • \${p['reference']}'}')))),
+        ...payments.map((p) => Card(child: ListTile(leading: const Icon(Icons.payments_outlined), title: Text('${p['method']} • ${money(p['amount'])}'), subtitle: Text('${p['created_at'] ?? ''}${(p['reference'] ?? '').toString().isEmpty ? '' : ' • ${p['reference']}'}')))),
       ]);
     }),
   );
