@@ -97,10 +97,19 @@ def dashboard():
 @mobile_api.get("/products")
 @mobile_login_required
 def products():
-    rows = db().execute(
-        "SELECT id,name,sku,price,stock,unit,barcode FROM products WHERE user_id=? ORDER BY name",
-        (g.mobile_user_id,)
-    ).fetchall()
+    search = str(request.args.get("q", "")).strip()
+    if search:
+        pattern = "%" + search + "%"
+        rows = db().execute(
+            """SELECT id,name,sku,price,stock,unit,barcode FROM products
+            WHERE user_id=? AND (name LIKE ? OR sku LIKE ? OR barcode LIKE ?) ORDER BY name LIMIT 100""",
+            (g.mobile_user_id, pattern, pattern, pattern)
+        ).fetchall()
+    else:
+        rows = db().execute(
+            "SELECT id,name,sku,price,stock,unit,barcode FROM products WHERE user_id=? ORDER BY name LIMIT 500",
+            (g.mobile_user_id,)
+        ).fetchall()
     return jsonify([dict(row) for row in rows])
 
 
@@ -139,10 +148,19 @@ def add_product():
 @mobile_api.get("/customers")
 @mobile_login_required
 def customers():
-    rows = db().execute(
-        "SELECT id,name,phone,email,address FROM customers WHERE user_id=? ORDER BY name",
-        (g.mobile_user_id,)
-    ).fetchall()
+    search = str(request.args.get("q", "")).strip()
+    if search:
+        pattern = "%" + search + "%"
+        rows = db().execute(
+            """SELECT id,name,phone,email,address FROM customers
+            WHERE user_id=? AND (name LIKE ? OR phone LIKE ? OR email LIKE ?) ORDER BY name LIMIT 100""",
+            (g.mobile_user_id, pattern, pattern, pattern)
+        ).fetchall()
+    else:
+        rows = db().execute(
+            "SELECT id,name,phone,email,address FROM customers WHERE user_id=? ORDER BY name LIMIT 500",
+            (g.mobile_user_id,)
+        ).fetchall()
     return jsonify([dict(row) for row in rows])
 
 
@@ -164,11 +182,23 @@ def add_customer():
 @mobile_api.get("/invoices")
 @mobile_login_required
 def invoices():
-    rows = db().execute(
-        """SELECT i.id,i.invoice_no,i.total,i.paid,i.status,i.created_at,i.due_date,
+    # Optional local-date filters support historical sales lookup.
+    day = str(request.args.get("date", "")).strip()
+    start = str(request.args.get("from", "")).strip()
+    end = str(request.args.get("to", "")).strip()
+    base = """SELECT i.id,i.invoice_no,i.total,i.paid,i.status,i.created_at,i.due_date,
         c.name AS customer FROM invoices i LEFT JOIN customers c ON c.id=i.customer_id
-        WHERE i.user_id=? ORDER BY i.id DESC LIMIT 200""", (g.mobile_user_id,)
-    ).fetchall()
+        WHERE i.user_id=?"""
+    args = [g.mobile_user_id]
+    if day:
+        base += " AND date(i.created_at)=date(?)"; args.append(day)
+    else:
+        if start:
+            base += " AND date(i.created_at)>=date(?)"; args.append(start)
+        if end:
+            base += " AND date(i.created_at)<=date(?)"; args.append(end)
+    base += " ORDER BY i.id DESC LIMIT 500"
+    rows = db().execute(base, args).fetchall()
     return jsonify([dict(row) for row in rows])
 
 
