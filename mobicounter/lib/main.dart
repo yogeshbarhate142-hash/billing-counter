@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 import 'local_store.dart';
 
 const apiBase = String.fromEnvironment('MOBICOUNTER_API', defaultValue: 'https://mobicounter-staging.onrender.com/api/mobile');
@@ -203,7 +205,7 @@ class _RecordsPageState extends State<RecordsPage> {
       if (widget.title == 'Products') { title = m['name'] ?? 'Product'; subtitle = 'Stock: ' + m['stock'].toString() + ' ' + (m['unit'] ?? 'pcs'); amount = '₹' + m['price'].toString(); }
       else if (widget.title == 'Customers') { title = m['name'] ?? 'Customer'; subtitle = m['phone'] ?? m['email'] ?? 'Customer'; }
       else { title = m['invoice_no'] ?? 'Invoice'; subtitle = (m['customer'] ?? 'Walk-in').toString() + ' • ' + (m['status'] ?? '').toString(); amount = '₹' + m['total'].toString(); }
-      return Card(child: ListTile(leading: CircleAvatar(child: Icon(widget.title == 'Products' ? Icons.inventory_2_outlined : widget.title == 'Customers' ? Icons.person_outline : Icons.receipt_long_outlined)), title: Text(title), subtitle: Text(subtitle), trailing: Text(amount, style: const TextStyle(fontWeight: FontWeight.bold))));
+      return Card(child: ListTile(onTap: widget.title == 'Invoices' ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => InvoiceDetailPage(invoiceId: m['id'] as int, invoiceNo: title))) : null, leading: CircleAvatar(child: Icon(widget.title == 'Products' ? Icons.inventory_2_outlined : widget.title == 'Customers' ? Icons.person_outline : Icons.receipt_long_outlined)), title: Text(title), subtitle: Text(subtitle), trailing: Text(amount, style: const TextStyle(fontWeight: FontWeight.bold))));
     });
   }))),
   ]);
@@ -495,3 +497,119 @@ class _SalesReportsPageState extends State<SalesReportsPage> {
     ]),
   );
 }
+
+
+class InvoiceDetailPage extends StatefulWidget {
+  final int invoiceId;
+  final String invoiceNo;
+  const InvoiceDetailPage({super.key, required this.invoiceId, required this.invoiceNo});
+  @override State<InvoiceDetailPage> createState() => _InvoiceDetailPageState();
+}
+
+class _InvoiceDetailPageState extends State<InvoiceDetailPage> {
+  late Future<dynamic> detail;
+  bool busy = false;
+  @override void initState() { super.initState(); detail = Api.get('/invoices/\${widget.invoiceId}'); }
+  Future<void> reload() async { setState(() => detail = Api.get('/invoices/\${widget.invoiceId}')); await detail; }
+  double num(dynamic v) => double.tryParse('$v') ?? 0;
+  String money(dynamic v) => '₹\${num(v).toStringAsFixed(2)}';
+
+  Future<void> recordPayment(dynamic invoice) async {
+    final amount = TextEditingController(text: (num(invoice['total']) - num(invoice['paid'])).toStringAsFixed(2));
+    final reference = TextEditingController();
+    String method = 'Cash';
+    final remaining = num(invoice['total']) - num(invoice['paid']);
+    final result = await showDialog<Map<String, dynamic>>(context: context, builder: (ctx) => StatefulBuilder(builder: (ctx, setDialog) => AlertDialog(
+      title: const Text('Record payment'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        Text('Balance due: \${money(remaining)}'),
+        TextField(controller: amount, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(labelText: 'Amount received')),
+        DropdownButtonFormField<String>(initialValue: method, decoration: const InputDecoration(labelText: 'Payment method'), items: const [DropdownMenuItem(value: 'Cash', child: Text('Cash')), DropdownMenuItem(value: 'UPI', child: Text('UPI')), DropdownMenuItem(value: 'Bank', child: Text('Bank / other'))], onChanged: (v) => setDialog(() => method = v ?? 'Cash')),
+        TextField(controller: reference, decoration: const InputDecoration(labelText: 'Reference (optional)')),
+      ]),
+      actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')), FilledButton(onPressed: () {
+        final value = double.tryParse(amount.text);
+        if (value == null || value <= 0 || value > remaining) return;
+        Navigator.pop(ctx, {'amount': value, 'method': method, 'reference': reference.text.trim()});
+      }, child: const Text('Save payment'))],
+    )));
+    amount.dispose(); reference.dispose();
+    if (result == null) return;
+    setState(() => busy = true);
+    try {
+      await Api.post('/invoices/\${widget.invoiceId}/payments', result);
+      await reload();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Payment recorded')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Payment failed: $e')));
+    } finally { if (mounted) setState(() => busy = false); }
+  }
+
+  Future<void> printInvoice(Map<String, dynamic> data) async {
+    final inv = Map<String, dynamic>.from(data['invoice']);
+    final items = (data['items'] as List).map((x) => Map<String, dynamic>.from(x)).toList();
+    final payments = (data['payments'] as List).map((x) => Map<String, dynamic>.from(x)).toList();
+    final doc = pw.Document();
+    doc.addPage(pw.Page(build: (_) => pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+      pw.Text('MobiCounter', style: pw.TextStyle(fontSize: 22, fontWeight: pw.FontWeight.bold)),
+      pw.Text('\${inv['invoice_no'] ?? widget.invoiceNo}'),
+      pw.Text('Date: \${inv['created_at'] ?? ''}'),
+      pw.Text('Customer: \${inv['customer'] ?? 'Walk-in'}'),
+      pw.SizedBox(height: 16),
+      pw.Table.fromTextArray(headers: ['Item', 'Qty', 'Rate', 'Amount'], data: items.map((x) => [ '\${x['name']}', '\${x['qty']}', money(x['price']), money(x['amount']) ]).toList()),
+      pw.SizedBox(height: 12),
+      pw.Align(alignment: pw.Alignment.centerRight, child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
+        pw.Text('Total: \${money(inv['total'])}'),
+        pw.Text('Paid: \${money(inv['paid'])}'),
+        pw.Text('Balance: \${money(num(inv['total']) - num(inv['paid']))}', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+      ])),
+      pw.SizedBox(height: 12),
+      pw.Text('Payment history', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+      ...payments.map((p) => pw.Text('\${p['created_at']} • \${p['method']} • \${money(p['amount'])}')),
+      pw.Spacer(),
+      pw.Center(child: pw.Text('Thank you for shopping with us')),
+    ])));
+    await Printing.layoutPdf(onLayout: (_) async => doc.save());
+  }
+
+  @override Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.invoiceNo), actions: [IconButton(onPressed: () async { final d = await detail; if (mounted) await printInvoice(d); }, icon: const Icon(Icons.print), tooltip: 'Print / save PDF')]),
+    body: FutureBuilder<dynamic>(future: detail, builder: (context, s) {
+      if (s.connectionState == ConnectionState.waiting) return const Center(child: CircularProgressIndicator());
+      if (s.hasError) return ErrorView(error: s.error.toString(), retry: reload);
+      final d = s.data as Map<String, dynamic>;
+      final inv = Map<String, dynamic>.from(d['invoice']);
+      final items = d['items'] as List;
+      final payments = d['payments'] as List;
+      final total = num(inv['total']), paid = num(inv['paid']), balance = total - paid;
+      return ListView(padding: const EdgeInsets.all(16), children: [
+        Card(child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(inv['customer'] ?? 'Walk-in customer', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          Text('\${inv['created_at'] ?? ''}'),
+          const Divider(),
+          _amountRow('Invoice total', money(total)),
+          _amountRow('Paid', money(paid)),
+          _amountRow('Balance due', money(balance), bold: true),
+          const SizedBox(height: 8),
+          Chip(label: Text('\${inv['status'] ?? 'Unpaid'}')),
+          if (balance > 0) SizedBox(width: double.infinity, child: FilledButton.icon(onPressed: busy ? null : () => recordPayment(inv), icon: const Icon(Icons.payments), label: const Text('Record payment'))),
+        ]))),
+        const SizedBox(height: 12),
+        const Text('Items', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        ...items.map((x) => Card(child: ListTile(title: Text('\${x['name']}'), subtitle: Text('\${x['qty']} × \${money(x['price'])}'), trailing: Text(money(x['amount']))))),
+        const SizedBox(height: 12),
+        const Text('Payment history', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        if (payments.isEmpty) const Padding(padding: EdgeInsets.all(12), child: Text('No payments recorded yet.')),
+        ...payments.map((p) => Card(child: ListTile(leading: const Icon(Icons.payments_outlined), title: Text('\${p['method']} • \${money(p['amount'])}'), subtitle: Text('\${p['created_at'] ?? ''}\${(p['reference'] ?? '').toString().isEmpty ? '' : ' • \${p['reference']}'}')))),
+      ]);
+    }),
+  );
+}
+
+Widget _amountRow(String label, String value, {bool bold = false}) => Padding(
+  padding: const EdgeInsets.symmetric(vertical: 4),
+  child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+    Text(label, style: TextStyle(fontWeight: bold ? FontWeight.bold : FontWeight.normal)),
+    Text(value, style: TextStyle(fontWeight: bold ? FontWeight.bold : FontWeight.normal)),
+  ]),
+);
